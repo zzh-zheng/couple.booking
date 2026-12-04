@@ -34,6 +34,12 @@ input{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;ba
 .top{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .hide{display:none}
 #login{margin-top:12vh}
+.tabs{display:flex;gap:8px;margin:4px 0 6px}
+.tab{flex:1;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text);font:inherit;cursor:pointer}
+.tab.on{background:var(--accent);color:var(--accent-t);border-color:var(--accent)}
+.custom{display:flex;gap:8px;align-items:center;margin-top:12px;font-size:14px;color:var(--muted)}
+.custom input{margin:0;flex:1}
+.hint{font-size:13px;color:var(--accent);min-height:18px;margin-top:4px}
 </style>
 </head>
 <body>
@@ -58,6 +64,9 @@ input{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;ba
     <button class="x" id="logout">登出</button>
   </div>
 
+  <div class="tabs"><button class="tab on" data-p="pBook">預約</button><button class="tab" data-p="pHist" id="histTab">紀錄</button></div>
+
+  <div id="pBook">
   <h2><span>1</span>選擇服務（可複選）</h2>
   <div id="services"></div>
   <h2>加價服務（可複選）</h2>
@@ -65,15 +74,23 @@ input{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;ba
 
   <h2><span>2</span>選擇日期與時段</h2>
   <input type="date" id="date">
-  <div class="slots" id="slots"></div>
+  <input type="time" id="custom" step="300">
+  <div class="hint" id="customMsg"></div>
+  <div class="empty" id="slots"></div>
 
   <h2><span>3</span>備註</h2>
   <input id="name" placeholder="備註（選填）">
   <button class="btn" id="submit" disabled>確認預約</button>
   <div class="msg" id="msg"></div>
 
-  <h2>所有預約</h2>
+  <h2>即將到來的預約</h2>
   <div id="list"></div>
+  </div>
+
+  <div id="pHist" class="hide">
+  <h2>已過的預約</h2>
+  <div id="hist"></div>
+  </div>
 </div>
 
 </div>
@@ -102,7 +119,7 @@ const nickOf=e=>Object.keys(USERS).find(k=>USERS[k]===e)||e;
 const $=i=>document.getElementById(i);
 const SERVICES=[{id:"s1",name:"手工排毒"},{id:"s2",name:"大亨堡套餐"},{id:"s3",name:"活塞運動"},{id:"s4",name:"親親"},{id:"s5",name:"抱抱"}];
 const ADDONS=[{id:"a1",name:"動腳時間"},{id:"a2",name:"喝綠豆湯"},{id:"a3",name:"鮑魚套餐"},{id:"a4",name:"喝豆漿"}];
-const TIMES=["10:00","11:00","12:00","13:00","14:00","15:00","16:00","17:00","18:00","19:00"];
+const isPast=(d,t)=>new Date(d+"T"+t)<=new Date();
 const names=ids=>[].concat(ids).map(i=>SERVICES.concat(ADDONS).find(x=>x.id===i)).filter(Boolean).map(x=>x.name).join("、");
 const state={svc:[],time:null};
 let bookings=[],db=null,unsub=null;
@@ -121,20 +138,27 @@ function renderServices(){
   });
 }
 function renderSlots(){
-  const d=$("date").value,now=new Date(),isToday=d===today();
-  $("slots").innerHTML=TIMES.map(t=>{
-    const taken=bookings.some(b=>b.date===d&&b.time===t);
-    const past=isToday&&parseInt(t)<=now.getHours();
-    return `<button class="slot${state.time===t?" on":""}" data-t="${t}"${taken||past?" disabled":""}>${t}</button>`}).join("");
-  document.querySelectorAll(".slot").forEach(b=>b.onclick=()=>{state.time=b.dataset.t;renderSlots();check()});
+  const d=$("date").value;
+  if(state.time&&isPast(d,state.time)){state.time=null;check()}
+  $("custom").value=state.time||"";
+  const taken=bookings.filter(b=>b.date===d).map(b=>b.time).sort();
+  $("slots").textContent=taken.length?"這天已被預約："+taken.join("、"):"這天還沒有人預約";
 }
 function renderList(){
   const l=bookings.slice().sort((a,b)=>(a.date+a.time)<(b.date+b.time)?-1:1);
-  $("list").innerHTML=l.length?l.map(b=>`<div class="card bk"><div><b>${names(b.svc)}</b><br><small>${b.date} ${b.time}・${b.by||""}${b.name?"・"+b.name:""}</small></div><button class="x" data-id="${b.id}">取消</button></div>`).join(""):'<div class="empty">目前沒有預約</div>';
+  const up=l.filter(b=>!isPast(b.date,b.time)),past=l.filter(b=>isPast(b.date,b.time)).reverse();
+  const card=(b,label)=>`<div class="card bk"><div><b>${names(b.svc)}</b><br><small>${b.date} ${b.time}・${b.by||""}${b.name?"・"+b.name:""}</small></div><button class="x" data-id="${b.id}">${label}</button></div>`;
+  $("list").innerHTML=up.length?up.map(b=>card(b,"取消")).join(""):'<div class="empty">目前沒有預約</div>';
+  $("hist").innerHTML=past.length?past.map(b=>card(b,"刪除")).join(""):'<div class="empty">還沒有紀錄</div>';
+  $("histTab").textContent="紀錄"+(past.length?`（${past.length}）`:"");
   document.querySelectorAll(".x[data-id]").forEach(b=>b.onclick=async()=>{
     try{await deleteDoc(doc(db,"bookings",b.dataset.id))}catch(e){alert("取消失敗，請稍後再試")}
   });
 }
+document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("on",x===b));
+  ["pBook","pHist"].forEach(p=>$(p).classList.toggle("hide",p!==b.dataset.p));
+});
 function check(){$("submit").disabled=!(state.svc.length&&state.time&&$("date").value)}
 
 if(!firebaseConfig.apiKey||firebaseConfig.apiKey==="貼上"){
@@ -144,7 +168,16 @@ if(!firebaseConfig.apiKey||firebaseConfig.apiKey==="貼上"){
   db=getFirestore(app);
 
   $("date").min=today();$("date").value=today();
-  $("date").onchange=()=>{state.time=null;renderSlots();check()};
+  $("date").onchange=()=>{state.time=null;$("customMsg").textContent="";renderSlots();check()};
+  $("custom").onchange=()=>{
+    const t=$("custom").value,d=$("date").value,h=$("customMsg");h.textContent="";
+    if(!t)return;
+    if(isPast(d,t)){h.textContent="這個時間已經過了";$("custom").value="";return}
+    if(bookings.some(b=>b.date===d&&b.time===t)){h.textContent="這個時間已被預約";$("custom").value="";return}
+    state.time=t;renderSlots();check();
+  };
+  /* 每分鐘更新一次：過了時間的預約自動移到「紀錄」 */
+  setInterval(()=>{if(db&&!$("app").classList.contains("hide")){renderSlots();renderList()}},60000);
 
   $("loginBtn").onclick=async()=>{
     const m=$("loginMsg");m.style.display="none";
@@ -174,6 +207,7 @@ if(!firebaseConfig.apiKey||firebaseConfig.apiKey==="貼上"){
 
   $("submit").onclick=async()=>{
     const d=$("date").value,t=state.time,m=$("msg");
+    if(isPast(d,t)){m.style.display="block";m.textContent="這個時間已經過了，請重新選擇";state.time=null;renderSlots();check();return}
     $("submit").disabled=true;
     try{
       await setDoc(doc(db,"bookings",d+"_"+t.replace(":","")),{
