@@ -32,6 +32,12 @@ input{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;ba
 .msg{padding:12px;border-radius:10px;background:var(--dis);margin-top:10px;font-size:14px;display:none}
 .empty{color:var(--muted);font-size:14px}
 .top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.stars{display:flex;gap:4px;margin:8px 0}
+.stars button{background:none;border:0;font-size:28px;line-height:1;cursor:pointer;color:var(--line);padding:2px}
+.stars button.on{color:#f0b429}
+textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text);font:inherit;margin-bottom:8px;resize:vertical}
+.fb{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;font-size:14px}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));max-width:528px;margin:0 auto;background:var(--accent);color:var(--accent-t);padding:12px 14px;border-radius:12px;font-size:14px;display:none;z-index:10}
 .hide{display:none}
 #login{margin-top:12vh}
 </style>
@@ -55,7 +61,7 @@ input{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;ba
 <div id="app" class="hide">
   <div class="top">
     <div><h1>線上預約</h1><div class="sub" id="who"></div></div>
-    <button class="x" id="logout">登出</button>
+    <div><button class="x" id="notifyBtn" style="display:none">開啟通知</button> <button class="x" id="logout">登出</button></div>
   </div>
 
   <h2><span>1</span>選擇服務（可複選）</h2>
@@ -63,9 +69,10 @@ input{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;ba
   <h2>加價服務（可複選）</h2>
   <div id="addons"></div>
 
-  <h2><span>2</span>選擇日期與時段</h2>
+  <h2><span>2</span>選擇日期與時間</h2>
   <input type="date" id="date">
-  <div class="slots" id="slots"></div>
+  <input type="time" id="time">
+  <div class="empty" id="tmsg" style="color:#d33"></div>
 
   <h2><span>3</span>備註</h2>
   <input id="name" placeholder="備註（選填）">
@@ -74,6 +81,7 @@ input{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;ba
 
   <h2>所有預約</h2>
   <div id="list"></div>
+  <div id="toast"></div>
 </div>
 
 </div>
@@ -105,7 +113,17 @@ const ADDONS=[{id:"a1",name:"動腳時間"},{id:"a2",name:"喝綠豆湯"},{id:"a
 const TIMES=["10:00","11:00","12:00","13:00","14:00","15:00","16:00","17:00","18:00","19:00"];
 const names=ids=>[].concat(ids).map(i=>SERVICES.concat(ADDONS).find(x=>x.id===i)).filter(Boolean).map(x=>x.name).join("、");
 const state={svc:[],time:null};
-let bookings=[],db=null,unsub=null;
+let bookings=[],feedbacks=[],db=null,unsub=null,unsub2=null,first=true,first2=true,me=null,toastT;
+const draft={};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const stars=n=>"★".repeat(n)+"☆".repeat(5-n);
+const isPast=b=>new Date(b.date+"T"+b.time)<=new Date();
+function toast(msg){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(toastT);toastT=setTimeout(()=>{t.style.display="none"},5000)}
+function notify(msg){
+  toast(msg);
+  try{if("Notification" in window&&Notification.permission==="granted")new Notification("線上預約",{body:msg})}catch(e){}
+}
+function syncNotifyBtn(){$("notifyBtn").style.display=("Notification" in window&&Notification.permission==="default")?"":"none"}
 
 function today(){const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,10)}
 function show(id){["setup","login","app"].forEach(x=>$(x).classList.toggle("hide",x!==id))}
@@ -121,18 +139,41 @@ function renderServices(){
   });
 }
 function renderSlots(){
-  const d=$("date").value,now=new Date(),isToday=d===today();
-  $("slots").innerHTML=TIMES.map(t=>{
-    const taken=bookings.some(b=>b.date===d&&b.time===t);
-    const past=isToday&&parseInt(t)<=now.getHours();
-    return `<button class="slot${state.time===t?" on":""}" data-t="${t}"${taken||past?" disabled":""}>${t}</button>`}).join("");
-  document.querySelectorAll(".slot").forEach(b=>b.onclick=()=>{state.time=b.dataset.t;renderSlots();check()});
+  const d=$("date").value,t=$("time").value;
+  const taken=!!t&&bookings.some(b=>b.date===d&&b.time===t);
+  const past=!!t&&d===today()&&t<=new Date().toTimeString().slice(0,5);
+  $("time").style.borderColor=(taken||past)?"#d33":"";
+  $("tmsg").textContent=taken?"這個時間已經被預約了":past?"這個時間已經過了":"";
+  state.time=(t&&!taken&&!past)?t:null;
+  check();
 }
 function renderList(){
+  if(!me)return;
   const l=bookings.slice().sort((a,b)=>(a.date+a.time)<(b.date+b.time)?-1:1);
-  $("list").innerHTML=l.length?l.map(b=>`<div class="card bk"><div><b>${names(b.svc)}</b><br><small>${b.date} ${b.time}・${b.by||""}${b.name?"・"+b.name:""}</small></div><button class="x" data-id="${b.id}">取消</button></div>`).join(""):'<div class="empty">目前沒有預約</div>';
+  $("list").innerHTML=l.length?l.map(b=>{
+    const past=isPast(b),fbs=feedbacks.filter(f=>f.bookingId===b.id),mine=fbs.find(f=>f.uid===me.uid);
+    let fb="";
+    if(past){
+      fb=fbs.filter(f=>f.uid!==me.uid).map(f=>`<div class="fb"><b>${esc(f.by||"")}</b> <span style="color:#f0b429">${stars(f.stars)}</span>${f.comment?"<br>"+esc(f.comment):""}</div>`).join("");
+      const dr=draft[b.id]||(draft[b.id]={stars:mine?mine.stars:0,comment:mine?(mine.comment||""):""});
+      fb+=`<div class="fb"><b>我的評價</b><div class="stars" data-b="${b.id}">${[1,2,3,4,5].map(n=>`<button data-n="${n}" class="${dr.stars>=n?"on":""}">★</button>`).join("")}</div><textarea rows="2" data-c="${b.id}" placeholder="留下評論（選填）">${esc(dr.comment)}</textarea><button class="x" data-send="${b.id}">${mine?"更新評價":"送出評價"}</button></div>`;
+    }
+    return `<div class="card"><div class="bk"><div><b>${names(b.svc)}</b><br><small>${b.date} ${b.time}・${esc(b.by||"")}${b.name?"・"+esc(b.name):""}</small></div>${past?"":`<button class="x" data-id="${b.id}">取消</button>`}</div>${fb}</div>`;
+  }).join(""):'<div class="empty">目前沒有預約</div>';
   document.querySelectorAll(".x[data-id]").forEach(b=>b.onclick=async()=>{
     try{await deleteDoc(doc(db,"bookings",b.dataset.id))}catch(e){alert("取消失敗，請稍後再試")}
+  });
+  document.querySelectorAll(".stars button").forEach(b=>b.onclick=()=>{
+    draft[b.parentNode.dataset.b].stars=Number(b.dataset.n);renderList();
+  });
+  document.querySelectorAll("textarea[data-c]").forEach(t=>t.oninput=()=>{draft[t.dataset.c].comment=t.value});
+  document.querySelectorAll("[data-send]").forEach(b=>b.onclick=async()=>{
+    const id=b.dataset.send,dr=draft[id];
+    if(!dr.stars){toast("請先選幾顆星");return}
+    try{
+      await setDoc(doc(db,"feedback",id+"_"+me.uid),{bookingId:id,uid:me.uid,by:nickOf(me.email),stars:dr.stars,comment:dr.comment.trim(),created:serverTimestamp()});
+      toast("已送出評價");
+    }catch(e){toast("送出失敗，請稍後再試")}
   });
 }
 function check(){$("submit").disabled=!(state.svc.length&&state.time&&$("date").value)}
@@ -144,7 +185,7 @@ if(!firebaseConfig.apiKey||firebaseConfig.apiKey==="貼上"){
   db=getFirestore(app);
 
   $("date").min=today();$("date").value=today();
-  $("date").onchange=()=>{state.time=null;renderSlots();check()};
+  $("date").onchange=renderSlots;$("time").oninput=renderSlots;
 
   $("loginBtn").onclick=async()=>{
     const m=$("loginMsg");m.style.display="none";
@@ -156,6 +197,7 @@ if(!firebaseConfig.apiKey||firebaseConfig.apiKey==="貼上"){
   };
   $("pw").onkeydown=e=>{if(e.key==="Enter")$("loginBtn").click()};
   $("logout").onclick=()=>signOut(auth);
+  $("notifyBtn").onclick=async()=>{try{await Notification.requestPermission()}catch(e){}syncNotifyBtn()};
 
   $("submit").onclick=async()=>{
     const d=$("date").value,t=state.time,m=$("msg");
@@ -165,8 +207,10 @@ if(!firebaseConfig.apiKey||firebaseConfig.apiKey==="貼上"){
         date:d,time:t,svc:state.svc.slice(),name:$("name").value.trim(),
         by:nickOf(auth.currentUser.email),created:serverTimestamp()
       });
-      m.style.display="block";m.textContent="預約成功！"+d+" "+t+"・"+names(state.svc);
-      state.time=null;state.svc=[];renderServices();renderSlots();
+      const nm=names(state.svc);
+      m.style.display="block";m.textContent="預約成功！"+d+" "+t+"・"+nm;
+      toast("預約成功！"+d+" "+t+"・"+nm);
+      $("time").value="";state.svc=[];renderServices();renderSlots();
     }catch(e){
       m.style.display="block";m.textContent="預約失敗，這個時段可能剛被預約了，請換一個時段";
     }
@@ -175,13 +219,30 @@ if(!firebaseConfig.apiKey||firebaseConfig.apiKey==="貼上"){
 
   onAuthStateChanged(auth,user=>{
     if(unsub){unsub();unsub=null}
-    if(!user){bookings=[];show("login");return}
+    if(unsub2){unsub2();unsub2=null}
+    me=user;
+    if(!user){bookings=[];feedbacks=[];show("login");return}
     $("who").textContent=nickOf(user.email);
-    show("app");renderServices();renderSlots();check();
+    show("app");renderServices();renderSlots();check();syncNotifyBtn();
+    first=true;first2=true;
     unsub=onSnapshot(collection(db,"bookings"),snap=>{
+      if(!first)snap.docChanges().forEach(c=>{
+        const d=c.doc.data();
+        if(c.type==="added"&&d.by!==nickOf(user.email))notify(d.by+" 預約了 "+d.date+" "+d.time+"・"+names(d.svc));
+      });
+      first=false;
       bookings=snap.docs.map(x=>Object.assign({id:x.id},x.data()));
       renderSlots();renderList();
     },()=>{$("list").innerHTML='<div class="empty">沒有權限讀取預約資料</div>'});
+    unsub2=onSnapshot(collection(db,"feedback"),snap=>{
+      if(!first2)snap.docChanges().forEach(c=>{
+        const f=c.doc.data();
+        if(c.type!=="removed"&&f.uid!==user.uid)notify(f.by+" 給了 "+f.stars+" 顆星評價");
+      });
+      first2=false;
+      feedbacks=snap.docs.map(x=>x.data());
+      renderList();
+    },()=>{});
   });
 }
 </script>
